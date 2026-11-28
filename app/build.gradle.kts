@@ -30,6 +30,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+
+    // Ship the SQLite asset untouched so it can be opened with SQLiteDatabase
+    androidResources {
+        noCompress += "db"
+    }
 }
 
 dependencies {
@@ -41,4 +46,18 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+
+    // 1. MapLibre Native Android SDK (renders the map and polygon layers)
+    // Note: Uses Vulkan by default. If your Android Emulator crashes on launch,
+    // swap "android-sdk" for "android-sdk-opengl".
+    implementation("org.maplibre.gl:android-sdk:13.7.1")
+
+    // 2. Google Play Services Location (live GPS coordinates + accuracy in metres)
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // 3. JTS Core (accurate point-in-polygon geometry maths, including holes)
+    implementation("org.locationtech.jts:jts-core:1.20.0")
+
+    // 4. Coroutines for background DB copy + spatial queries
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }

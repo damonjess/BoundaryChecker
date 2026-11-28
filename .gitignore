@@ -13,3 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Python tooling for the INSPIRE data pipeline
+.venv/
+__pycache__/
