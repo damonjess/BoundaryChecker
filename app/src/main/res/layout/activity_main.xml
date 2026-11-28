@@ -189,8 +189,10 @@
         android:clipToPadding="false"
         android:scrollbars="none"
         android:visibility="gone"
+        android:requiresFadingEdge="horizontal"
+        android:fadingEdgeLength="32dp"
         app:layout_constraintBottom_toTopOf="@id/layerScroll"
-        app:layout_constraintEnd_toStartOf="@id/btnRecenter"
+        app:layout_constraintEnd_toStartOf="@id/btnLegend"
         app:layout_constraintStart_toStartOf="parent">
 
         <LinearLayout

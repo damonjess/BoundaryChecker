@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.PointF
 import android.location.Location
 import android.net.Uri
 import android.os.Build
@@ -242,7 +243,7 @@ class MainActivity : AppCompatActivity() {
 
             centerOnUserIfNeeded()
 
-            if (!isInspectingTap) {
+            if (!isInspectingTap && !isCrosshairMode) {
                 runCheck(location.latitude, location.longitude, location.accuracy, isTap = false)
             }
         }
@@ -463,7 +464,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             lastLocation?.let { location ->
-                if (!isInspectingTap) {
+                if (!isInspectingTap && !isCrosshairMode) {
                     runCheck(location.latitude, location.longitude, location.accuracy, false)
                 }
             }
@@ -501,7 +502,12 @@ class MainActivity : AppCompatActivity() {
             }
             applyResult(boundary, access, accuracy, isTap)
             applyAirspaceResult(airspace)
-            if (isTap) showSelectedPlot(boundary.matchedGeometryWkb)
+            if (isTap) {
+                showSelectedPlot(boundary.matchedGeometryWkb)
+            } else if (isCrosshairMode) {
+                if (boundary.isInside) showSelectedPlot(boundary.matchedGeometryWkb)
+                else showSelectedPlot(null)
+            }
         }
     }
 
@@ -731,6 +737,7 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------
     private fun enterTapMode(point: LatLng) {
         if (isCrosshairMode) exitCrosshairUi()
+        checkJob?.cancel()
         isInspectingTap = true
         hideKeyboard()
         actionRow.visibility = View.VISIBLE
@@ -742,6 +749,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun exitTapMode() {
         if (!isInspectingTap) return
+        checkJob?.cancel()
         isInspectingTap = false
         actionRow.visibility = View.GONE
         clearTapMarker()
@@ -1254,6 +1262,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setCrosshairMode(enabled: Boolean) {
         if (enabled == isCrosshairMode) return
+        checkJob?.cancel()
         if (enabled) {
             isCrosshairMode = true
             isInspectingTap = false
@@ -1264,8 +1273,7 @@ class MainActivity : AppCompatActivity() {
             zoomPill.visibility = View.GONE
             crosshairOverlay.visibility = View.VISIBLE
             btnCrosshair.setBackgroundResource(R.drawable.circle_button_active)
-            val target = mapLibreMap?.cameraPosition?.target
-            if (target == null) toast("Map not ready")
+            if (mapLibreMap == null) toast("Map not ready")
             else checkCrosshairCentre(force = true)
         } else {
             exitCrosshairUi()
@@ -1283,6 +1291,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun getCrosshairLatLng(): LatLng? {
+        val map = mapLibreMap ?: return null
+        val mapViewLocation = IntArray(2)
+        mapView.getLocationInWindow(mapViewLocation)
+
+        val crosshairLocation = IntArray(2)
+        crosshairOverlay.getLocationInWindow(crosshairLocation)
+
+        val x = crosshairLocation[0] + crosshairOverlay.width / 2f - mapViewLocation[0]
+        val y = crosshairLocation[1] + crosshairOverlay.height / 2f - mapViewLocation[1]
+
+        return map.projection.fromScreenLocation(PointF(x, y))
+    }
+
     /** Hides the reticle and action row without running a GPS check. */
     private fun exitCrosshairUi() {
         if (!isCrosshairMode) return
@@ -1294,7 +1316,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkCrosshairCentre(force: Boolean = false) {
         if (!isCrosshairMode) return
-        val target = mapLibreMap?.cameraPosition?.target ?: return
+        val target = getCrosshairLatLng() ?: return
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastCrosshairCheckAt < 150L) return
         lastCrosshairCheckAt = now
@@ -2632,6 +2654,7 @@ class MainActivity : AppCompatActivity() {
     private fun recenterOnGps() {
         val location = lastLocation ?: return
         if (isCrosshairMode) exitCrosshairUi()
+        checkJob?.cancel()
         isInspectingTap = false
         actionRow.visibility = View.GONE
         clearTapMarker()
