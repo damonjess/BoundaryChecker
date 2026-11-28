@@ -2257,13 +2257,42 @@ class MainActivity : AppCompatActivity() {
             append("Blue fill – ATZ / CTR / RMZ / TMZ\n")
             append("Dataset build: ${airspaceRepository.datasetDate ?: "not loaded"}\n\n")
             append("Open data attribution\n")
-            append("• HM Land Registry INSPIRE (OGL)\n")
-            append("• North Lincolnshire Council PROW via ROWMaps (OGL)\n")
-            append("• © OpenStreetMap contributors (ODbL)\n")
+            append("• HM Land Registry INSPIRE (OGL v3.0)\n")
+            append("• Ordnance Survey polygon geometry (OGL v3.0)\n")
+            append("• North Lincolnshire Council PROW via ROWMaps (OGL v3.0)\n")
+            append("• © OpenStreetMap contributors (ODbL 1.0)\n")
             append("• NATS UK AIS UAS Restriction Zones / live PIB NOTAMs\n")
-            append("• OpenAIP\n")
+            append("• OpenAIP (CC BY-NC 4.0)\n")
             append("• Open-Meteo (CC BY 4.0)\n")
-            append("• Satellite imagery: Esri, Maxar, Earthstar Geographics")
+            append("• Satellite imagery: Esri, Maxar, Earthstar Geographics\n\n")
+            append(
+                "This information is subject to Crown copyright and database " +
+                    "rights 2026 and is reproduced with the permission of HM Land " +
+                    "Registry.\n\n"
+            )
+            append(
+                "The polygons (including the associated geometry, namely x, y " +
+                    "co-ordinates) are subject to Crown copyright and database " +
+                    "rights 2026 Ordnance Survey AC0000851063.\n\n"
+            )
+            append(
+                "Contains public sector information licensed under the Open " +
+                    "Government Licence v3.0.\n\n"
+            )
+            append(
+                "Data used comes from openAIP and is licensed under the Creative " +
+                    "Commons Attribution-NonCommercial 4.0 International License. " +
+                    "Visit https://www.openaip.net and contribute to better " +
+                    "aviation data, free for everyone to use and share.\n\n"
+            )
+            append(
+                "© OpenStreetMap contributors. Data available under the Open " +
+                    "Database License (ODbL).\n\n"
+            )
+            append(
+                "NATS UK AIS UAS Flight Restrictions dataset: for aviation use " +
+                    "only, not for resale."
+            )
         }
         AlertDialog.Builder(this)
             .setTitle("Map key")

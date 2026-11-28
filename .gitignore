@@ -17,3 +17,20 @@ local.properties
 # Python tooling for the INSPIRE data pipeline
 .venv/
 __pycache__/
+
+# Local tool scratch files (machine-specific, never share)
+.freebuff/
+.cloud-attachments/
+
+# Signing material and secrets must never be committed
+*.jks
+*.keystore
+*.p12
+*.pem
+.env
+.env.*
+
+# SQLite side-car files from local data builds
+*.db-journal
+*.db-wal
+*.db-shm
