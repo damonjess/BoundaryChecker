@@ -235,6 +235,24 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/actionCouncilMap"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/pill_background"
+                android:clickable="true"
+                android:contentDescription="Open the council adopted highways map"
+                android:focusable="true"
+                android:paddingStart="12dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="8dp"
+                android:text="Council Map"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/actionLandRegistry"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -323,53 +341,71 @@
             android:orientation="horizontal"
             android:padding="4dp">
 
-            <TextView
-                android:id="@+id/chipPlots"
+            <LinearLayout
+                android:id="@+id/modeSwitcher"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="3dp"
-                android:background="@drawable/chip_background_on"
-                android:paddingStart="10dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="8dp"
-                android:text="Plots"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/chip_background"
+                android:orientation="horizontal"
+                android:padding="3dp">
+
+                <TextView
+                    android:id="@+id/tabAll"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/chip_background_on"
+                    android:clickable="true"
+                    android:contentDescription="Show all public and private layers"
+                    android:focusable="true"
+                    android:paddingStart="13dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="13dp"
+                    android:paddingBottom="7dp"
+                    android:text="All"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tabPublic"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:background="@android:color/transparent"
+                    android:clickable="true"
+                    android:contentDescription="Show public roads, paths and open space only"
+                    android:focusable="true"
+                    android:paddingStart="13dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="13dp"
+                    android:paddingBottom="7dp"
+                    android:text="Public"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tabPrivate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:background="@android:color/transparent"
+                    android:clickable="true"
+                    android:contentDescription="Show registered plots and restricted roads only"
+                    android:focusable="true"
+                    android:paddingStart="13dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="13dp"
+                    android:paddingBottom="7dp"
+                    android:text="Private"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
-                android:id="@+id/chipProw"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="3dp"
-                android:background="@drawable/chip_background_on"
-                android:paddingStart="10dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="8dp"
-                android:text="PROW"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/chipOsm"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="3dp"
-                android:background="@drawable/chip_background_on"
-                android:paddingStart="10dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="8dp"
-                android:text="OSM"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/chipPower"
+                android:id="@+id/chipSat"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="3dp"
@@ -378,7 +414,7 @@
                 android:paddingTop="8dp"
                 android:paddingEnd="10dp"
                 android:paddingBottom="8dp"
-                android:text="Power"
+                android:text="Sat"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -399,7 +435,7 @@
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/chipSat"
+                android:id="@+id/chipPower"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/chip_background"
@@ -407,7 +443,7 @@
                 android:paddingTop="8dp"
                 android:paddingEnd="10dp"
                 android:paddingBottom="8dp"
-                android:text="Sat"
+                android:text="Power"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
                 android:textStyle="bold" />

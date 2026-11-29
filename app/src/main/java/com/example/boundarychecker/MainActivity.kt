@@ -10,6 +10,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PointF
+import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.net.Uri
 import android.os.Build
@@ -85,6 +86,7 @@ import org.maplibre.android.style.layers.PropertyFactory.fillColor
 import org.maplibre.android.style.layers.PropertyFactory.fillOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
+import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.layers.PropertyFactory.textAnchor
 import org.maplibre.android.style.layers.PropertyFactory.textColor
@@ -108,6 +110,23 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * Bottom-bar view mode:
+ *  ALL     – public and private layers drawn together
+ *  PUBLIC  – adopted roads, rights of way, pavements and open space
+ *  PRIVATE – registered freehold plots and restricted roads
+ */
+enum class LayerMode(val key: String, val label: String) {
+    ALL("all", "All"),
+    PUBLIC("public", "Public"),
+    PRIVATE("private", "Private");
+
+    companion object {
+        fun fromKey(value: String?): LayerMode =
+            values().firstOrNull { it.key == value } ?: ALL
+    }
+}
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var mapView: MapView
@@ -115,9 +134,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var zoomPill: TextView
     private lateinit var btnRecenter: FloatingActionButton
     private lateinit var btnLegend: TextView
-    private lateinit var chipPlots: TextView
-    private lateinit var chipProw: TextView
-    private lateinit var chipOsm: TextView
+    private lateinit var tabAll: TextView
+    private lateinit var tabPublic: TextView
+    private lateinit var tabPrivate: TextView
     private lateinit var chipPower: TextView
     private lateinit var chipAir: TextView
     private lateinit var chipSat: TextView
@@ -166,12 +185,19 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: SharedPreferences
 
-    private var plotsEnabled = true
-    private var prowEnabled = true
-    private var osmEnabled = true
+    private var layerMode = LayerMode.ALL
     private var powerEnabled = false
     private var airEnabled = false
     private var satEnabled = false
+
+    // What the current tab shows. Plots and restricted roads are the private
+    // half; adopted roads, rights of way, pavements and open space are public.
+    private val showPlots: Boolean get() = layerMode != LayerMode.PUBLIC
+    private val showAdoptedRoads: Boolean get() = layerMode != LayerMode.PRIVATE
+    private val showProw: Boolean get() = layerMode != LayerMode.PRIVATE
+    private val showPublicFootways: Boolean get() = layerMode != LayerMode.PRIVATE
+    private val showRestrictedRoads: Boolean get() = layerMode != LayerMode.PUBLIC
+    private val showPublicSpaces: Boolean get() = layerMode != LayerMode.PRIVATE
 
     private var weatherSnapshot: WeatherSnapshot? = null
     private var weatherJob: Job? = null
@@ -199,6 +225,8 @@ class MainActivity : AppCompatActivity() {
 
     private var lastAirspaceResult: AirspaceCheckResult? = null
     private var lastBoundaryResult: BoundaryResult? = null
+    private var lastVerdictHeadline: String = ""
+    private var lastVerdictReason: String = ""
     private var lastCheckLat: Double? = null
     private var lastCheckLon: Double? = null
     private var lastCheckAccuracy = 0f
@@ -261,9 +289,9 @@ class MainActivity : AppCompatActivity() {
         zoomPill = findViewById(R.id.zoomPill)
         btnRecenter = findViewById(R.id.btnRecenter)
         btnLegend = findViewById(R.id.btnLegend)
-        chipPlots = findViewById(R.id.chipPlots)
-        chipProw = findViewById(R.id.chipProw)
-        chipOsm = findViewById(R.id.chipOsm)
+        tabAll = findViewById(R.id.tabAll)
+        tabPublic = findViewById(R.id.tabPublic)
+        tabPrivate = findViewById(R.id.tabPrivate)
         chipPower = findViewById(R.id.chipPower)
         chipAir = findViewById(R.id.chipAir)
         chipSat = findViewById(R.id.chipSat)
@@ -288,9 +316,7 @@ class MainActivity : AppCompatActivity() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        plotsEnabled = prefs.getBoolean(PREF_PLOTS, true)
-        prowEnabled = prefs.getBoolean(PREF_PROW, true)
-        osmEnabled = prefs.getBoolean(PREF_OSM, true)
+        layerMode = LayerMode.fromKey(prefs.getString(PREF_LAYER_MODE, LayerMode.ALL.key))
         powerEnabled = prefs.getBoolean(PREF_POWER, false)
         airEnabled = prefs.getBoolean(PREF_AIR, false)
         satEnabled = prefs.getBoolean(PREF_SAT, false)
@@ -329,6 +355,8 @@ class MainActivity : AppCompatActivity() {
             .setOnClickListener { openStreetView() }
         findViewById<TextView>(R.id.actionFindMyStreet)
             .setOnClickListener { openFindMyStreet() }
+        findViewById<TextView>(R.id.actionCouncilMap)
+            .setOnClickListener { openCouncilMap() }
         findViewById<TextView>(R.id.actionLandRegistry)
             .setOnClickListener { openLandRegistry() }
         findViewById<TextView>(R.id.actionCopyCoords)
@@ -342,24 +370,9 @@ class MainActivity : AppCompatActivity() {
         btnSnapshot.setOnClickListener { requestProofSnapshot() }
         findViewById<TextView>(R.id.actionSaveSpot)
             .setOnClickListener { showSaveSpotDialog(null) }
-        chipPlots.setOnClickListener {
-            plotsEnabled = !plotsEnabled
-            prefs.edit().putBoolean(PREF_PLOTS, plotsEnabled).apply()
-            updateToggleAppearance()
-            refreshViewportLayers()
-        }
-        chipProw.setOnClickListener {
-            prowEnabled = !prowEnabled
-            prefs.edit().putBoolean(PREF_PROW, prowEnabled).apply()
-            updateToggleAppearance()
-            refreshViewportLayers()
-        }
-        chipOsm.setOnClickListener {
-            osmEnabled = !osmEnabled
-            prefs.edit().putBoolean(PREF_OSM, osmEnabled).apply()
-            updateToggleAppearance()
-            refreshViewportLayers()
-        }
+        tabAll.setOnClickListener { setLayerMode(LayerMode.ALL) }
+        tabPublic.setOnClickListener { setLayerMode(LayerMode.PUBLIC) }
+        tabPrivate.setOnClickListener { setLayerMode(LayerMode.PRIVATE) }
         chipPower.setOnClickListener {
             powerEnabled = !powerEnabled
             prefs.edit().putBoolean(PREF_POWER, powerEnabled).apply()
@@ -518,7 +531,11 @@ class MainActivity : AppCompatActivity() {
         isTap: Boolean
     ) {
         lastBoundaryResult = boundary
-        val hitThreshold = if (isTap) 8.0 else maxOf(accuracy.toDouble(), 8.0)
+        val hitThreshold = if (isTap || isCrosshairMode) {
+            10.0
+        } else {
+            maxOf(accuracy.toDouble(), 10.0)
+        }
         val modeText = when {
             isTap -> "TAP CHECK (tap banner for live GPS)"
             isCrosshairMode -> String.format(
@@ -530,86 +547,98 @@ class MainActivity : AppCompatActivity() {
         val prow = access.nearestProw
         val osm = access.nearestRestrictedOsm
         val footway = access.nearestPublicFootway
+        val adopted = access.nearestAdoptedRoad
+        val space = access.insidePublicSpace
+
+        // An explicit OSM access tag outranks a street-name match.
+        val onPrivateRoad = osm != null &&
+            (osm.category == "private_road" || osm.category == "restricted_road") &&
+            osm.distanceMetres <= hitThreshold
 
         val backgroundColor: Int
-        val message: String
+        val headline: String
+        val reason: String
 
         when {
-            // 1. On a Public Right of Way
+            // 1. Council adopted road (Highways Act 1980 s36(6) List of Streets)
+            adopted != null && adopted.distanceMetres <= ADOPTED_ROAD_BANNER_RANGE &&
+                !onPrivateRoad -> {
+                backgroundColor = OUTSIDE_COLOR
+                val roadName = adopted.name?.takeIf { it.isNotBlank() }
+                    ?: adopted.ref?.takeIf { it.isNotBlank() }
+                    ?: "Listed road"
+                if (boundary.isInside) {
+                    headline = "LIKELY PUBLIC • ADOPTED ROAD ($roadName)"
+                    reason = "On Council List of Streets " +
+                        "(~${adopted.distanceMetres.roundToInt()}m) • " +
+                        "Check pavement verge • $modeText"
+                } else {
+                    headline = "PUBLIC HIGHWAY • ADOPTED ROAD ($roadName)"
+                    reason =
+                        "Council-maintained road & outside private plots • $modeText"
+                }
+            }
+
+            // 2. Public right of way
             prow != null && prow.distanceMetres <= hitThreshold -> {
                 backgroundColor = PROW_COLOR
                 val reference = prow.refName?.takeIf { it.isNotBlank() } ?: "unref"
-                val line1 = "PUBLIC RIGHT OF WAY: ${routeTypeLabel(prow.routeType)} " +
-                    "($reference, ~${prow.distanceMetres.roundToInt()}m)"
-                val line2 = if (boundary.isInside) {
-                    "Crosses registered plot ${boundary.inspireId ?: "unknown"} " +
-                        "(right to pass; check TOAL)"
-                } else {
-                    "Outside registered plots · $modeText"
-                }
-                message = "$line1\n$line2"
+                headline = "PUBLIC RIGHT OF WAY • ${routeTypeLabel(prow.routeType)}"
+                reason = "$reference (~${prow.distanceMetres.roundToInt()}m) • " +
+                    "Right to pass (check TOAL) • $modeText"
             }
 
-            // 2. On an OSM private / restricted road
-            osm != null &&
-                (osm.category == "private_road" || osm.category == "restricted_road") &&
-                osm.distanceMetres <= hitThreshold -> {
+            // 3. OSM private / restricted road
+            onPrivateRoad -> {
                 backgroundColor = INSIDE_COLOR
-                val line1 = "OSM PRIVATE/RESTRICTED ROAD " +
-                    "(access=${osm.accessTag ?: "unknown"}, " +
-                    "~${osm.distanceMetres.roundToInt()}m)"
-                val line2 = if (boundary.isInside) {
-                    "Inside plot ${boundary.inspireId ?: "unknown"} · $modeText"
-                } else {
-                    "Unregistered / estate road · $modeText"
-                }
-                message = "$line1\n$line2"
+                headline = "PRIVATE / RESTRICTED ROAD (${osm?.accessTag ?: "unknown"})"
+                reason = "Avoid TOAL without permission • $modeText"
             }
 
-            // 3. Inside a registered freehold plot
+            // 4. Inside a public park / open space
+            space != null -> {
+                backgroundColor = PARK_COLOR
+                val spaceName = space.name?.takeIf { it.isNotBlank() }
+                    ?: spaceTypeLabel(space.spaceType)
+                headline = "PUBLIC PARK / OPEN SPACE ($spaceName)"
+                reason = "Public access — check council drone byelaws • $modeText"
+            }
+
+            // 5. Inside a registered freehold plot
             boundary.isInside -> {
                 backgroundColor = INSIDE_COLOR
-                var line2 = "~${boundary.distanceToEdgeMetres.roundToInt()}m from edge | $modeText"
-                if (osm != null && osm.category == "permissive_path" &&
-                    osm.distanceMetres <= hitThreshold
-                ) {
-                    line2 += " · Near OSM permissive path"
-                }
-                if (footway != null && footway.distanceMetres <= hitThreshold) {
-                    line2 += " · Near OSM footway (~${footway.distanceMetres.roundToInt()}m)"
-                }
-                message = "INSIDE REGISTERED PLOT (ID: ${boundary.inspireId ?: "unknown"})\n$line2"
+                headline = "LIKELY PRIVATE LAND (Plot ${boundary.inspireId ?: "unknown"})"
+                reason = "~${boundary.distanceToEdgeMetres.roundToInt()}m from edge • " +
+                    "Not on adopted road list • $modeText"
             }
 
-            // 4. Near a plot boundary, outside it
+            // 6. Just outside a plot boundary
             boundary.distanceToEdgeMetres < maxOf(accuracy, 4f).toDouble() -> {
                 backgroundColor = NEAR_BOUNDARY_COLOR
-                message = "NEAR BOUNDARY " +
-                    "(~${boundary.distanceToEdgeMetres.roundToInt()}m to plot)\n" +
-                    "$modeText — check visually"
+                headline = "CHECK ON SITE • NEAR BOUNDARY " +
+                    "(~${boundary.distanceToEdgeMetres.roundToInt()}m)"
+                reason = "Step onto adopted pavement / check Council Map • $modeText"
             }
 
-            // 5. Clear of registered plots, but standing on a public footway
+            // 7. Clear of plots and standing on a public footway / pavement
             footway != null && footway.distanceMetres <= hitThreshold -> {
                 backgroundColor = OUTSIDE_COLOR
-                message = "PUBLIC FOOTWAY / PAVEMENT " +
-                    "(~${footway.distanceMetres.roundToInt()}m)\n" +
-                    "Outside registered plots (OSM footway) | $modeText"
+                headline = "LIKELY PUBLIC PAVEMENT"
+                reason = "Outside plots (verify road on Council Map) • $modeText"
             }
 
-            // 6. Clear of registered plots and paths
+            // 8. Clear of plots: warn about unregistered / unadopted estate roads
             else -> {
-                backgroundColor = OUTSIDE_COLOR
-                var line2 = modeText
-                if (prow != null) {
-                    line2 += " · Nearest PROW ~${prow.distanceMetres.roundToInt()}m away"
-                }
-                message = "OUTSIDE REGISTERED PLOTS (Likely Highway/Unregistered)\n$line2"
+                backgroundColor = NEAR_BOUNDARY_COLOR
+                headline = "CHECK ROAD STATUS (Outside Plots)"
+                reason = "Unregistered or unadopted — check Council Map • $modeText"
             }
         }
 
+        lastVerdictHeadline = headline
+        lastVerdictReason = reason
         statusBanner.setBackgroundColor(backgroundColor)
-        statusBanner.text = message
+        statusBanner.text = "$headline\n$reason"
     }
 
     private fun routeTypeLabel(routeType: String): String = when (routeType) {
@@ -618,6 +647,15 @@ class MainActivity : AppCompatActivity() {
         "restricted_byway" -> "Restricted Byway"
         "boat" -> "BOAT"
         else -> routeType.replace('_', ' ')
+    }
+
+    private fun spaceTypeLabel(spaceType: String): String = when (spaceType) {
+        "park" -> "Public Park"
+        "recreation_ground" -> "Recreation Ground"
+        "nature_reserve" -> "Nature Reserve"
+        "common" -> "Common"
+        "village_green" -> "Village Green"
+        else -> spaceType.replace('_', ' ')
     }
 
     // ------------------------------------------------------------------
@@ -798,6 +836,24 @@ class MainActivity : AppCompatActivity() {
         )
         // Satellite raster goes underneath the plots so red borders stay crisp
         addSatelliteUnderlay(style)
+
+        // Public parks / open space: above the imagery, below plot outlines
+        style.addSource(GeoJsonSource(PUBLIC_SPACES_SOURCE, empty))
+        style.addLayerBelow(
+            FillLayer("public-space-fill", PUBLIC_SPACES_SOURCE).withProperties(
+                fillColor(Color.parseColor("#2E7D32")),
+                fillOpacity(0.18f)
+            ),
+            "plots-fill"
+        )
+        style.addLayerBelow(
+            LineLayer("public-space-outline", PUBLIC_SPACES_SOURCE).withProperties(
+                lineColor(Color.parseColor("#66BB6A")),
+                lineWidth(1.0f)
+            ),
+            "plots-fill"
+        )
+
         style.addLayer(
             LineLayer("plots-outline", PLOTS_SOURCE).withProperties(
                 lineColor(Color.parseColor("#B71C1C")),
@@ -880,6 +936,18 @@ class MainActivity : AppCompatActivity() {
                     lineDasharray(arrayOf(2f, 2f))
                 )
                 .withFilter(atzFilter)
+        )
+
+        // Council Adopted Roads (Section 36(6) List of Streets): bright green
+        // and drawn ABOVE Land Registry plots so they stay readable where an
+        // adopted road crosses a registered parcel.
+        style.addSource(GeoJsonSource(ADOPTED_ROADS_SOURCE, empty))
+        style.addLayer(
+            LineLayer("adopted-roads", ADOPTED_ROADS_SOURCE).withProperties(
+                lineColor(Color.parseColor("#00E676")),
+                lineWidth(4.0f),
+                lineOpacity(0.75f)
+            )
         )
 
         // Public OSM footways: above plots/airspace, below PROW and private roads
@@ -1101,6 +1169,26 @@ class MainActivity : AppCompatActivity() {
                 circleStrokeWidth(2.0f)
             )
         )
+
+        applyLayerVisibility()
+    }
+
+    /** Show only the half of the data the current tab is about. */
+    private fun applyLayerVisibility() {
+        val style = loadedStyle ?: return
+        fun setVisible(layerId: String, visible: Boolean) {
+            style.getLayer(layerId)?.setProperties(
+                visibility(if (visible) Property.VISIBLE else Property.NONE)
+            )
+        }
+        setVisible("plots-fill", showPlots)
+        setVisible("plots-outline", showPlots)
+        setVisible("public-space-fill", showPublicSpaces)
+        setVisible("public-space-outline", showPublicSpaces)
+        setVisible("adopted-roads", showAdoptedRoads)
+        for (layerId in PROW_LAYER_IDS) setVisible(layerId, showProw)
+        setVisible("osm-footway", showPublicFootways)
+        for (layerId in RESTRICTED_ROAD_LAYER_IDS) setVisible(layerId, showRestrictedRoads)
     }
 
     private fun addSatelliteUnderlay(style: Style) {
@@ -1120,8 +1208,8 @@ class MainActivity : AppCompatActivity() {
         )
         val style = loadedStyle ?: return
         style.getLayer("plots-outline")?.setProperties(
-            lineColor(Color.parseColor(if (satEnabled) "#FF1744" else "#B71C1C")),
-            lineWidth(if (satEnabled) 2.2f else 1.5f)
+            lineColor(Color.parseColor("#FF1744")),
+            lineWidth(if (satEnabled) 2.8f else 2.2f)
         )
         style.getLayer("plots-fill")?.setProperties(
             fillOpacity(if (satEnabled) 0.22f else 0.25f)
@@ -1154,8 +1242,8 @@ class MainActivity : AppCompatActivity() {
                 style.getSourceAs<GeoJsonSource>(AIRSPACE_SOURCE)?.setGeoJson(empty)
             }
 
-            // Land Registry plots
-            if (plotsEnabled && databaseReady && zoom >= 15.0) {
+            // Land Registry plots (Private / All)
+            if (showPlots && databaseReady && zoom >= 15.0) {
                 style.getSourceAs<GeoJsonSource>(PLOTS_SOURCE)?.setGeoJson(
                     repository.getPlotsInBounds(
                         minLat = bounds.latitudeSouth,
@@ -1169,8 +1257,38 @@ class MainActivity : AppCompatActivity() {
                 style.getSourceAs<GeoJsonSource>(PLOTS_SOURCE)?.setGeoJson(empty)
             }
 
-            // Public Rights of Way
-            if (prowEnabled && accessReady && zoom >= 12.5) {
+            // Council Adopted Roads (Public / All)
+            if (showAdoptedRoads && accessReady && zoom >= 13.0) {
+                style.getSourceAs<GeoJsonSource>(ADOPTED_ROADS_SOURCE)?.setGeoJson(
+                    accessRepository.getAdoptedRoadsInBounds(
+                        minLat = bounds.latitudeSouth,
+                        maxLat = bounds.latitudeNorth,
+                        minLon = bounds.longitudeWest,
+                        maxLon = bounds.longitudeEast,
+                        limit = 2500
+                    )
+                )
+            } else {
+                style.getSourceAs<GeoJsonSource>(ADOPTED_ROADS_SOURCE)?.setGeoJson(empty)
+            }
+
+            // Public parks / open space (Public / All)
+            if (showPublicSpaces && accessReady && zoom >= 13.0) {
+                style.getSourceAs<GeoJsonSource>(PUBLIC_SPACES_SOURCE)?.setGeoJson(
+                    accessRepository.getPublicSpacesInBounds(
+                        minLat = bounds.latitudeSouth,
+                        maxLat = bounds.latitudeNorth,
+                        minLon = bounds.longitudeWest,
+                        maxLon = bounds.longitudeEast,
+                        limit = 500
+                    )
+                )
+            } else {
+                style.getSourceAs<GeoJsonSource>(PUBLIC_SPACES_SOURCE)?.setGeoJson(empty)
+            }
+
+            // Public Rights of Way (Public / All)
+            if (showProw && accessReady && zoom >= 12.5) {
                 style.getSourceAs<GeoJsonSource>(PROW_SOURCE)?.setGeoJson(
                     accessRepository.getProwInBounds(
                         minLat = bounds.latitudeSouth,
@@ -1184,8 +1302,9 @@ class MainActivity : AppCompatActivity() {
                 style.getSourceAs<GeoJsonSource>(PROW_SOURCE)?.setGeoJson(empty)
             }
 
-            // OSM access tags
-            if (osmEnabled && accessReady && zoom >= 14.0) {
+            // OSM roads and paths: the source holds both halves, the tab decides
+            // which of its layers are visible (see applyLayerVisibility).
+            if (accessReady && zoom >= 14.0) {
                 style.getSourceAs<GeoJsonSource>(OSM_SOURCE)?.setGeoJson(
                     accessRepository.getOsmAccessInBounds(
                         minLat = bounds.latitudeSouth,
@@ -1230,17 +1349,48 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        zoomPill.visibility = if (plotsEnabled && zoom < 15.0 && !isCrosshairMode) {
+        zoomPill.visibility = if (showPlots && zoom < 15.0 && !isCrosshairMode) {
             View.VISIBLE
         } else {
             View.GONE
         }
     }
 
+    // ------------------------------------------------------------------
+    // All | Public | Private
+    // ------------------------------------------------------------------
+    private fun setLayerMode(mode: LayerMode) {
+        if (layerMode == mode) {
+            styleModeTabs()
+            return
+        }
+        layerMode = mode
+        prefs.edit().putString(PREF_LAYER_MODE, mode.key).apply()
+        styleModeTabs()
+        applyLayerVisibility()
+        refreshViewportLayers()
+    }
+
+    private fun styleModeTabs() {
+        styleModeTab(tabAll, layerMode == LayerMode.ALL, Color.parseColor("#CC1565C0"))
+        styleModeTab(
+            tabPublic, layerMode == LayerMode.PUBLIC, Color.parseColor("#CC1B8E3B")
+        )
+        styleModeTab(
+            tabPrivate, layerMode == LayerMode.PRIVATE, Color.parseColor("#CCB71C1C")
+        )
+    }
+
+    private fun styleModeTab(tab: TextView, active: Boolean, activeColor: Int) {
+        tab.background = GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(if (active) activeColor else Color.TRANSPARENT)
+        }
+        tab.alpha = if (active) 1f else 0.78f
+    }
+
     private fun updateToggleAppearance() {
-        styleChip(chipPlots, plotsEnabled)
-        styleChip(chipProw, prowEnabled)
-        styleChip(chipOsm, osmEnabled)
+        styleModeTabs()
         styleChip(chipPower, powerEnabled)
         styleChip(chipAir, airEnabled)
         styleChip(chipSat, satEnabled)
@@ -1402,30 +1552,23 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(intent, "Share proof snapshot"))
     }
 
-    private fun groundVerdictSummary(): String {
-        val boundary = lastBoundaryResult
-        val access = lastAccessResult
-        val prow = access?.nearestProw?.takeIf { it.distanceMetres <= 25.0 }
-        if (prow != null) {
-            return "PUBLIC RIGHT OF WAY (${routeTypeLabel(prow.routeType)})"
-        }
-        if (boundary?.isInside == true) {
-            return "INSIDE REGISTERED PLOT ${boundary.inspireId ?: "unknown"}"
-        }
-        val osm = access?.nearestRestrictedOsm
-        if (osm != null && osm.distanceMetres <= 20.0 &&
-            (osm.category == "private_road" || osm.category == "restricted_road")
-        ) {
-            return "PRIVATE/RESTRICTED ROAD (${osm.accessTag ?: "unknown"})"
-        }
-        return "OUTSIDE REGISTERED PLOTS"
-    }
+    private fun groundVerdictSummary(): String =
+        lastVerdictHeadline.ifBlank { "OUTSIDE REGISTERED PLOTS" }
 
     private fun groundDetailSummary(): String {
         val parts = ArrayList<String>()
+        if (lastVerdictReason.isNotBlank()) {
+            parts.add(lastVerdictReason)
+        }
         val boundary = lastBoundaryResult
         if (boundary?.isInside == true) {
             parts.add("~${boundary.distanceToEdgeMetres.roundToInt()} m from edge")
+        }
+        lastAccessResult?.nearestAdoptedRoad?.let {
+            parts.add("adopted road ~${it.distanceMetres.roundToInt()} m")
+        }
+        lastAccessResult?.insidePublicSpace?.let {
+            parts.add("open space ${it.name ?: spaceTypeLabel(it.spaceType)}")
         }
         lastAccessResult?.nearestProw?.let {
             parts.add("PROW ${routeTypeLabel(it.routeType)} ~${it.distanceMetres.roundToInt()} m")
@@ -2255,6 +2398,10 @@ class MainActivity : AppCompatActivity() {
         val message = buildString {
             append("PLOTS (red)\n")
             append("HM Land Registry INSPIRE freehold parcels.\n\n")
+            append("ADOPTED ROADS (Council List of Streets)\n")
+            append("Bright green line — Council Adopted Road (List of Streets)\n\n")
+            append("PUBLIC OPEN SPACE\n")
+            append("Soft green fill — Public Park / Open Space\n\n")
             append("PUBLIC RIGHTS OF WAY\n")
             append("Green dashed – footpath\n")
             append("Teal – bridleway\n")
@@ -2534,6 +2681,17 @@ class MainActivity : AppCompatActivity() {
         openUrl("https://www.findmystreet.co.uk/map")
     }
 
+    /**
+     * Council Adopted Highways GIS. The map cannot take a coordinate directly,
+     * so the checked position goes to the clipboard for pasting into its search.
+     */
+    private fun openCouncilMap() {
+        val (lat, lon) = currentCoordinates() ?: return
+        copyToClipboard("$lat, $lon")
+        toast("Coords copied — Adopted Highways layer opens next")
+        openUrl(COUNCIL_MAP_URL)
+    }
+
     private fun openLandRegistry() {
         val boundary = lastBoundaryResult
         val inspireId = boundary?.inspireId
@@ -2714,9 +2872,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val PREFS_NAME = "layer_prefs"
-        private const val PREF_PLOTS = "layer_plots"
-        private const val PREF_PROW = "layer_prow"
-        private const val PREF_OSM = "layer_osm"
+        private const val PREF_LAYER_MODE = "layer_mode"
         private const val PREF_POWER = "layer_power"
         private const val PREF_AIR = "layer_air"
         private const val PREF_SAT = "layer_sat"
@@ -2732,6 +2888,8 @@ class MainActivity : AppCompatActivity() {
         private const val SELECTED_SOURCE = "selected-source"
         private const val TAP_SOURCE = "tap-source"
         private const val PROW_SOURCE = "prow-source"
+        private const val ADOPTED_ROADS_SOURCE = "adopted-roads-source"
+        private const val PUBLIC_SPACES_SOURCE = "public-spaces-source"
         private const val OSM_SOURCE = "osm-source"
         private const val POWER_LINES_SOURCE = "power-lines-source"
         private const val POWER_NODES_SOURCE = "power-nodes-source"
@@ -2744,6 +2902,26 @@ class MainActivity : AppCompatActivity() {
             "saved-spot-recon",
             "saved-spot-labels"
         )
+
+        private val PROW_LAYER_IDS = arrayOf(
+            "prow-footpath",
+            "prow-bridleway",
+            "prow-byway"
+        )
+
+        private val RESTRICTED_ROAD_LAYER_IDS = arrayOf(
+            "osm-private",
+            "osm-restricted",
+            "osm-permissive"
+        )
+
+        /** North Lincolnshire Council Adopted Highways GIS. */
+        private const val COUNCIL_MAP_URL =
+            "https://map.northlincs.gov.uk/mycouncil.aspx?tab=maps" +
+                "&ms=nlincs_mapsources/AllMaps&Layers=Adopted_Highways"
+
+        /** Adopted-road banner cutoff in metres (road centreline to the point). */
+        private const val ADOPTED_ROAD_BANNER_RANGE = 12.0
 
         private const val SATELLITE_SOURCE = "satellite-source"
         private const val SATELLITE_LAYER = "satellite-layer"
@@ -2768,6 +2946,7 @@ class MainActivity : AppCompatActivity() {
         private val NEAR_BOUNDARY_COLOR = Color.parseColor("#CCE65100")
         private val OUTSIDE_COLOR = Color.parseColor("#CC1B5E20")
         private val PROW_COLOR = Color.parseColor("#CC00695C")
+        private val PARK_COLOR = Color.parseColor("#CC2E7D32")
         private val NEUTRAL_COLOR = Color.parseColor("#CC1E1E1E")
         private val AIR_FRZ_COLOR = Color.parseColor("#CC880E4F")
         private val AIR_RESTRICTED_COLOR = Color.parseColor("#CCBF360C")

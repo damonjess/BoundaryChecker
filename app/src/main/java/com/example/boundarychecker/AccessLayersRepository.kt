@@ -8,8 +8,11 @@ import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.Geometry
 import org.locationtech.jts.geom.GeometryFactory
 import org.locationtech.jts.geom.LineString
+import org.locationtech.jts.geom.LinearRing
 import org.locationtech.jts.geom.MultiLineString
+import org.locationtech.jts.geom.MultiPolygon
 import org.locationtech.jts.geom.Point
+import org.locationtech.jts.geom.Polygon
 import org.locationtech.jts.io.WKBReader
 import org.locationtech.jts.operation.distance.DistanceOp
 import java.io.File
@@ -33,12 +36,29 @@ data class OsmAccessHit(
     val distanceMetres: Double
 )
 
+/** Nearest road matched to the council's Section 36(6) List of Streets. */
+data class AdoptedRoadHit(
+    val name: String?,
+    val ref: String?,
+    val distanceMetres: Double
+)
+
+/** Public park / open space containing the checked point. */
+data class PublicSpaceHit(
+    val name: String?,
+    val spaceType: String
+)
+
 data class AccessCheckResult(
     val nearestProw: ProwHit? = null,
     /** Closest private / restricted / permissive way, never a public footway. */
     val nearestRestrictedOsm: OsmAccessHit? = null,
     /** Closest ordinary public footway / pavement, tracked separately. */
-    val nearestPublicFootway: OsmAccessHit? = null
+    val nearestPublicFootway: OsmAccessHit? = null,
+    /** Closest council-adopted (publicly maintained) road. */
+    val nearestAdoptedRoad: AdoptedRoadHit? = null,
+    /** Public park / open space polygon containing the checked point. */
+    val insidePublicSpace: PublicSpaceHit? = null
 )
 
 /**
@@ -193,12 +213,77 @@ class AccessLayersRepository {
                 }
             }
 
+            // Council List of Streets (adopted / publicly maintained roads)
+            var adoptedRoad: AdoptedRoadHit? = null
+            var adoptedDistance = Double.MAX_VALUE
+            db.rawQuery(
+                """
+                SELECT a.name, a.ref, a.wkb
+                FROM adopted_roads a
+                JOIN adopted_roads_grid g ON g.road_id = a.id
+                WHERE g.gx BETWEEN ? AND ? AND g.gy BETWEEN ? AND ?
+                """.trimIndent(),
+                arrayOf(
+                    (gx - 1).toString(), (gx + 1).toString(),
+                    (gy - 1).toString(), (gy + 1).toString()
+                )
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val blob = cursor.getBlob(2) ?: continue
+                    val geometry = try {
+                        reader.read(blob)
+                    } catch (e: Exception) {
+                        continue
+                    }
+                    val distance = distanceMetres(geometry, point, lat)
+                    if (distance < adoptedDistance) {
+                        adoptedDistance = distance
+                        adoptedRoad = AdoptedRoadHit(
+                            name = cursor.getString(0),
+                            ref = cursor.getString(1),
+                            distanceMetres = distance
+                        )
+                    }
+                }
+            }
+
+            // Public park / open space containing the point
+            var space: PublicSpaceHit? = null
+            db.rawQuery(
+                """
+                SELECT s.name, s.space_type, s.wkb
+                FROM public_spaces s
+                JOIN public_spaces_grid g ON g.space_id = s.id
+                WHERE g.gx = ? AND g.gy = ?
+                """.trimIndent(),
+                arrayOf(gx.toString(), gy.toString())
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val blob = cursor.getBlob(2) ?: continue
+                    val geometry = try {
+                        reader.read(blob)
+                    } catch (e: Exception) {
+                        continue
+                    }
+                    if (geometry.contains(point)) {
+                        space = PublicSpaceHit(
+                            name = cursor.getString(0),
+                            spaceType = cursor.getString(1) ?: "park"
+                        )
+                        break
+                    }
+                }
+            }
+
             AccessCheckResult(
                 nearestProw = prow?.takeIf { it.distanceMetres <= PROW_RADIUS_METRES },
                 nearestRestrictedOsm = restrictedOsm
                     ?.takeIf { it.distanceMetres <= OSM_RADIUS_METRES },
                 nearestPublicFootway = publicFootway
-                    ?.takeIf { it.distanceMetres <= PUBLIC_FOOTWAY_RADIUS_METRES }
+                    ?.takeIf { it.distanceMetres <= PUBLIC_FOOTWAY_RADIUS_METRES },
+                nearestAdoptedRoad = adoptedRoad
+                    ?.takeIf { it.distanceMetres <= ADOPTED_ROAD_RADIUS_METRES },
+                insidePublicSpace = space
             )
         }
 
@@ -245,6 +330,112 @@ class AccessLayersRepository {
                     .append(escapeJson(cursor.getString(1) ?: ""))
                     .append("\"},\"geometry\":")
                 appendLineGeometryJson(json, geometry)
+                json.append('}')
+            }
+        }
+
+        json.append("]}")
+        json.toString()
+    }
+
+    /** GeoJSON for adopted (publicly maintained) roads overlapping the viewport. */
+    suspend fun getAdoptedRoadsInBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        limit: Int = 2500
+    ): String = withContext(Dispatchers.IO) {
+        val db = database ?: return@withContext EMPTY_FEATURE_COLLECTION
+        val json = StringBuilder(64 * 1024)
+        json.append("{\"type\":\"FeatureCollection\",\"features\":[")
+        var first = true
+        val reader = WKBReader()
+
+        db.rawQuery(
+            """
+            SELECT a.name, a.ref, a.highway, a.match_source, a.wkb
+            FROM adopted_roads a
+            JOIN (
+                SELECT DISTINCT road_id FROM adopted_roads_grid
+                WHERE gx BETWEEN ? AND ? AND gy BETWEEN ? AND ?
+            ) g ON g.road_id = a.id
+            WHERE a.max_lat >= ? AND a.min_lat <= ?
+              AND a.max_lon >= ? AND a.min_lon <= ?
+            LIMIT ?
+            """.trimIndent(),
+            boundsArgs(minLat, maxLat, minLon, maxLon, limit)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val blob = cursor.getBlob(4) ?: continue
+                val geometry = try {
+                    reader.read(blob)
+                } catch (e: Exception) {
+                    continue
+                }
+                if (!first) json.append(',')
+                first = false
+                json.append("{\"type\":\"Feature\",\"properties\":{\"name\":\"")
+                    .append(escapeJson(cursor.getString(0) ?: ""))
+                    .append("\",\"ref\":\"")
+                    .append(escapeJson(cursor.getString(1) ?: ""))
+                    .append("\",\"highway\":\"")
+                    .append(escapeJson(cursor.getString(2) ?: ""))
+                    .append("\",\"match_source\":\"")
+                    .append(escapeJson(cursor.getString(3) ?: ""))
+                    .append("\"},\"geometry\":")
+                appendLineGeometryJson(json, geometry)
+                json.append('}')
+            }
+        }
+
+        json.append("]}")
+        json.toString()
+    }
+
+    /** GeoJSON polygons for public parks / open space overlapping the viewport. */
+    suspend fun getPublicSpacesInBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        limit: Int = 500
+    ): String = withContext(Dispatchers.IO) {
+        val db = database ?: return@withContext EMPTY_FEATURE_COLLECTION
+        val json = StringBuilder(32 * 1024)
+        json.append("{\"type\":\"FeatureCollection\",\"features\":[")
+        var first = true
+        val reader = WKBReader()
+
+        db.rawQuery(
+            """
+            SELECT s.name, s.space_type, s.wkb
+            FROM public_spaces s
+            JOIN (
+                SELECT DISTINCT space_id FROM public_spaces_grid
+                WHERE gx BETWEEN ? AND ? AND gy BETWEEN ? AND ?
+            ) g ON g.space_id = s.id
+            WHERE s.max_lat >= ? AND s.min_lat <= ?
+              AND s.max_lon >= ? AND s.min_lon <= ?
+            LIMIT ?
+            """.trimIndent(),
+            boundsArgs(minLat, maxLat, minLon, maxLon, limit)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val blob = cursor.getBlob(2) ?: continue
+                val geometry = try {
+                    reader.read(blob)
+                } catch (e: Exception) {
+                    continue
+                }
+                if (!first) json.append(',')
+                first = false
+                json.append("{\"type\":\"Feature\",\"properties\":{\"name\":\"")
+                    .append(escapeJson(cursor.getString(0) ?: ""))
+                    .append("\",\"space_type\":\"")
+                    .append(escapeJson(cursor.getString(1) ?: ""))
+                    .append("\"},\"geometry\":")
+                appendPolygonGeometryJson(json, geometry)
                 json.append('}')
             }
         }
@@ -420,7 +611,7 @@ class AccessLayersRepository {
         private const val DB_NAME = "access_layers.db"
 
         /** Bump whenever access_layers.db changes so phones re-copy the asset. */
-        private const val ASSET_VERSION = 3
+        private const val ASSET_VERSION = 4
         private const val META_PREFS = "access_layers_meta"
         private const val KEY_ASSET_VERSION = "access_layers_asset_version"
 
@@ -429,6 +620,7 @@ class AccessLayersRepository {
         private const val PROW_RADIUS_METRES = 25.0
         private const val OSM_RADIUS_METRES = 20.0
         private const val PUBLIC_FOOTWAY_RADIUS_METRES = 15.0
+        private const val ADOPTED_ROAD_RADIUS_METRES = 18.0
 
         private const val CATEGORY_PUBLIC_FOOTWAY = "public_footway"
 
@@ -499,6 +691,46 @@ private fun appendLineJson(json: StringBuilder, line: LineString) {
     for (i in 0 until line.numPoints) {
         if (i > 0) json.append(',')
         val coordinate = line.getCoordinateN(i)
+        json.append('[').append(coordinate.x).append(',').append(coordinate.y).append(']')
+    }
+    json.append(']')
+}
+
+private fun appendPolygonGeometryJson(json: StringBuilder, geometry: Geometry) {
+    when (geometry) {
+        is Polygon -> {
+            json.append("{\"type\":\"Polygon\",\"coordinates\":[")
+            appendRingJson(json, geometry.exteriorRing)
+            for (i in 0 until geometry.numInteriorRing) {
+                json.append(',')
+                appendRingJson(json, geometry.getInteriorRingN(i))
+            }
+            json.append("]}")
+        }
+        is MultiPolygon -> {
+            json.append("{\"type\":\"MultiPolygon\",\"coordinates\":[")
+            for (i in 0 until geometry.numGeometries) {
+                if (i > 0) json.append(',')
+                val polygon = geometry.getGeometryN(i) as Polygon
+                json.append('[')
+                appendRingJson(json, polygon.exteriorRing)
+                for (j in 0 until polygon.numInteriorRing) {
+                    json.append(',')
+                    appendRingJson(json, polygon.getInteriorRingN(j))
+                }
+                json.append(']')
+            }
+            json.append("]}")
+        }
+        else -> json.append("null")
+    }
+}
+
+private fun appendRingJson(json: StringBuilder, ring: LinearRing) {
+    json.append('[')
+    for (i in 0 until ring.numPoints) {
+        if (i > 0) json.append(',')
+        val coordinate = ring.getCoordinateN(i)
         json.append('[').append(coordinate.x).append(',').append(coordinate.y).append(']')
     }
     json.append(']')
