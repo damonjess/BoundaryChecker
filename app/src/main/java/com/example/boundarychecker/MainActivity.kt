@@ -198,6 +198,7 @@ class MainActivity : AppCompatActivity() {
     private val showPublicFootways: Boolean get() = layerMode != LayerMode.PRIVATE
     private val showRestrictedRoads: Boolean get() = layerMode != LayerMode.PUBLIC
     private val showPublicSpaces: Boolean get() = layerMode != LayerMode.PRIVATE
+    private val showPlotHighlight: Boolean get() = layerMode != LayerMode.PUBLIC
 
     private var weatherSnapshot: WeatherSnapshot? = null
     private var weatherJob: Job? = null
@@ -1183,6 +1184,8 @@ class MainActivity : AppCompatActivity() {
         }
         setVisible("plots-fill", showPlots)
         setVisible("plots-outline", showPlots)
+        setVisible("selected-fill", showPlotHighlight)
+        setVisible("selected-outline", showPlotHighlight)
         setVisible("public-space-fill", showPublicSpaces)
         setVisible("public-space-outline", showPublicSpaces)
         setVisible("adopted-roads", showAdoptedRoads)
@@ -2682,14 +2685,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Council Adopted Highways GIS. The map cannot take a coordinate directly,
-     * so the checked position goes to the clipboard for pasting into its search.
+     * Council Adopted Highways GIS, centred on the checked spot. iShare takes
+     * National Grid metres (starteasting/startnorthing) and a startzoom that is
+     * the map width in metres, so the GPS point is converted first.
      */
     private fun openCouncilMap() {
         val (lat, lon) = currentCoordinates() ?: return
-        copyToClipboard("$lat, $lon")
-        toast("Coords copied — Adopted Highways layer opens next")
-        openUrl(COUNCIL_MAP_URL)
+        val (easting, northing) = OsgbConverter.latLonToOsgb(lat, lon)
+        copyToClipboard("$easting, $northing")
+        toast("Easting, Northing copied — Adopted Highways opens at this spot")
+        openUrl(
+            "$COUNCIL_MAP_URL&starteasting=$easting&startnorthing=$northing" +
+                "&startzoom=$COUNCIL_MAP_ZOOM"
+        )
     }
 
     private fun openLandRegistry() {
@@ -2919,6 +2927,9 @@ class MainActivity : AppCompatActivity() {
         private const val COUNCIL_MAP_URL =
             "https://map.northlincs.gov.uk/mycouncil.aspx?tab=maps" +
                 "&ms=nlincs_mapsources/AllMaps&Layers=Adopted_Highways"
+
+        /** iShare startzoom is the map width in metres; 250 m is a close-up. */
+        private const val COUNCIL_MAP_ZOOM = 250
 
         /** Adopted-road banner cutoff in metres (road centreline to the point). */
         private const val ADOPTED_ROAD_BANNER_RANGE = 12.0
